@@ -1,13 +1,13 @@
 const CONFIG = {
   groom: {
-    nickname: "Raka",
-    fullName: "Raka Pratama, S.Kom.",
-    parents: "Putra pertama dari Bpk. Hendra Wijaya & Ibu Siti Aminah"
+    nickname: "Bilal",
+    fullName: "Dede Ahmad Bilal",
+    parents: "Putra kelima dari Bpk. Daday Suryatna (Alm.) & Ibu Sumyati"
   },
   bride: {
-    nickname: "Nadia",
-    fullName: "Nadia Putri Larasati, S.E.",
-    parents: "Putri kedua dari Bpk. Ahmad Fauzi & Ibu Ratna Dewi"
+    nickname: "Muhibah",
+    fullName: "Siti Muhibah",
+    parents: "Putri kelima dari Bpk. Rahmat & Ibu Kasminah"
   },
   event: {
     dateISO: "2026-12-27T08:00:00+07:00",
@@ -35,8 +35,8 @@ const CONFIG = {
     audioArtist: "Nadhif Basalamah"
   },
   gifts: [
-    { bank: "Bank BCA", accountNumber: "1234567890", accountName: "Raka Pratama" },
-    { bank: "Bank Mandiri", accountNumber: "0987654321", accountName: "Nadia Putri Larasati" }
+    { bank: "Bank BCA", accountNumber: "1234567890", accountName: "Dede Ahmad Bilal" },
+    { bank: "Bank Mandiri", accountNumber: "0987654321", accountName: "Siti Muhibah" }
   ]
 };
 
