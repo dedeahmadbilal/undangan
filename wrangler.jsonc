@@ -2,5 +2,12 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "undangan-pernikahan",
   "main": "src/index.js",
-  "compatibility_date": "2026-01-01"
+  "compatibility_date": "2026-01-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "undangan-db",
+      "database_id": "GANTI_DENGAN_DATABASE_ID_ANDA"
+    }
+  ]
 }
