@@ -30,7 +30,7 @@ const CONFIG = {
       "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=800&q=80"
     ],
     // Tempel URL langsung file .mp3 Nadhif Basalamah - Kota Ini Tak Sama Tanpamu di bawah ini:
-    audioUrl: "https://example.com/nadhif-basalamah-kota-ini-tak-sama-tanpamu.mp3",
+    audioUrl: "https://github.com/dedeahmadbilal/undangan/raw/refs/heads/main/kota%20ini%20tak%20sama%20tanpamu.mp3",
     audioTitle: "Kota Ini Tak Sama Tanpamu",
     audioArtist: "Nadhif Basalamah"
   },
