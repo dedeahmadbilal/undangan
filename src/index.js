@@ -2,17 +2,15 @@ const CONFIG = {
   groom: {
     nickname: "Raka",
     fullName: "Raka Pratama, S.Kom.",
-    parents: "Putra pertama dari Bpk. Hendra Wijaya & Ibu Siti Aminah",
-    instagram: "@rakapratama"
+    parents: "Putra pertama dari Bpk. Hendra Wijaya & Ibu Siti Aminah"
   },
   bride: {
     nickname: "Nadia",
     fullName: "Nadia Putri Larasati, S.E.",
-    parents: "Putri kedua dari Bpk. Ahmad Fauzi & Ibu Ratna Dewi",
-    instagram: "@nadialarasati"
+    parents: "Putri kedua dari Bpk. Ahmad Fauzi & Ibu Ratna Dewi"
   },
   event: {
-    dateISO: "2026-12-27T08:00:00+07:00", // Format ISO untuk Countdown
+    dateISO: "2026-12-27T08:00:00+07:00",
     displayDate: "Minggu, 27 Desember 2026",
     akadTime: "08.00 – 10.00 WIB",
     resepsiTime: "11.00 – 14.00 WIB",
@@ -31,8 +29,10 @@ const CONFIG = {
       "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=800&q=80",
       "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=800&q=80"
     ],
-    // Ganti dengan URL file MP3 Backsound Anda (opsional)
-    audioUrl: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"
+    // Tempel URL langsung file .mp3 Nadhif Basalamah - Kota Ini Tak Sama Tanpamu di bawah ini:
+    audioUrl: "https://example.com/nadhif-basalamah-kota-ini-tak-sama-tanpamu.mp3",
+    audioTitle: "Kota Ini Tak Sama Tanpamu",
+    audioArtist: "Nadhif Basalamah"
   },
   gifts: [
     { bank: "Bank BCA", accountNumber: "1234567890", accountName: "Raka Pratama" },
@@ -41,23 +41,66 @@ const CONFIG = {
 };
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     const pathname = url.pathname.replace(/^\/+|\/+$/g, "");
 
-    // Abaikan request favicon
     if (pathname === "favicon.ico") {
       return new Response(null, { status: 204 });
     }
 
-    // Halaman khusus pembuat link undangan: domain.com/generator
+    // API Endpoint untuk RSVP & Ucapan (Cloudflare D1)
+    if (pathname === "api/wishes") {
+      if (!env || !env.DB) {
+        return Response.json(
+          { error: "Database D1 belum terhubung di wrangler.jsonc" },
+          { status: 503 }
+        );
+      }
+
+      if (request.method === "GET") {
+        try {
+          const { results } = await env.DB.prepare(
+            "SELECT name, status, message, created_at FROM wishes ORDER BY id DESC LIMIT 100"
+          ).all();
+          return Response.json(results || []);
+        } catch (err) {
+          return Response.json([], { status: 200 });
+        }
+      }
+
+      if (request.method === "POST") {
+        try {
+          const body = await request.json();
+          const name = String(body.name || "").trim().slice(0, 80);
+          const status = body.status === "Tidak Hadir" ? "Tidak Hadir" : "Hadir";
+          const message = String(body.msg || "").trim().slice(0, 500);
+
+          if (!name || !message) {
+            return Response.json({ error: "Nama dan ucapan wajib diisi" }, { status: 400 });
+          }
+
+          await env.DB.prepare(
+            "INSERT INTO wishes (name, status, message) VALUES (?, ?, ?)"
+          ).bind(name, status, message).run();
+
+          return Response.json({ success: true });
+        } catch (err) {
+          return Response.json({ error: "Gagal menyimpan ucapan" }, { status: 500 });
+        }
+      }
+
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+
+    // Halaman Generator Link Undangan (/generator)
     if (pathname.toLowerCase() === "generator") {
       return new Response(renderGeneratorHTML(url.origin), {
         headers: { "content-type": "text/html;charset=UTF-8" }
       });
     }
 
-    // Ekstrak nama tamu dari path slug (/budi-santoso) atau query (?to=Budi+Santoso)
+    // Ambil nama tamu dari slug (/budi-santoso) atau query (?to=Budi+Santoso)
     const queryGuest = url.searchParams.get("to");
     const rawSlug = queryGuest || pathname;
     const guestName = formatGuestName(rawSlug);
@@ -82,23 +125,22 @@ function formatGuestName(raw) {
 
     if (!cleaned) return "Tamu Undangan";
 
-    // Kapitalisasi awal kata sambil menjaga gelar umum (seperti S.Kom., H., Hj.)
     const formatted = cleaned
       .split(" ")
-      .map(word => {
+      .map(function (word) {
         if (word.includes(".")) return word;
         return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
       })
       .join(" ");
 
     return escapeHtml(formatted);
-  } catch {
+  } catch (e) {
     return "Tamu Undangan";
   }
 }
 
 function escapeHtml(str) {
-  return str
+  return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -107,23 +149,45 @@ function escapeHtml(str) {
 }
 
 function renderInvitationHTML(guestName, currentUrl) {
-  const title = `Undangan Pernikahan ${CONFIG.groom.nickname} & ${CONFIG.bride.nickname}`;
-  const description = `Kepada Yth. ${guestName} — Kami mengundang Anda untuk hadir pada hari bahagia kami, ${CONFIG.event.displayDate}.`;
+  const title = "Undangan Pernikahan " + CONFIG.groom.nickname + " & " + CONFIG.bride.nickname;
+  const description = "Kepada Yth. " + guestName + " — Kami mengundang Anda untuk hadir pada hari bahagia kami, " + CONFIG.event.displayDate + ".";
+  const inputDefaultValue = guestName === "Tamu Undangan" ? "" : guestName;
+
+  const galleryHtml = CONFIG.media.gallery
+    .map(function (src) {
+      return '<img src="' + escapeHtml(src) + '" alt="Galeri Prewedding" loading="lazy" />';
+    })
+    .join("");
+
+  const giftsHtml = CONFIG.gifts
+    .map(function (g) {
+      return (
+        '<div class="gift-card">' +
+          '<div>' +
+            '<p style="font-size: 0.8rem; opacity: 0.85;">' + escapeHtml(g.bank) + '</p>' +
+            '<p style="font-size: 1.35rem; font-weight: 700; letter-spacing: 0.05em; margin: 0.15rem 0;">' + escapeHtml(g.accountNumber) + '</p>' +
+            '<p style="font-size: 0.85rem; opacity: 0.9;">a.n. ' + escapeHtml(g.accountName) + '</p>' +
+          '</div>' +
+          '<button type="button" class="btn-copy" onclick="copyText(\'' + escapeHtml(g.accountNumber) + '\')">Salin No. Rek</button>' +
+        '</div>'
+      );
+    })
+    .join("");
 
   return `<!DOCTYPE html>
 <html lang="id" class="scroll-smooth">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${title} | ${guestName}</title>
-  <meta name="description" content="${description}" />
+  <title>${escapeHtml(title)} | ${guestName}</title>
+  <meta name="description" content="${escapeHtml(description)}" />
 
   <!-- Dynamic Open Graph untuk WhatsApp & Media Sosial -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="${escapeHtml(currentUrl)}" />
-  <meta property="og:title" content="${title}" />
-  <meta property="og:description" content="${description}" />
-  <meta property="og:image" content="${CONFIG.media.coverImage}" />
+  <meta property="og:title" content="${escapeHtml(title)}" />
+  <meta property="og:description" content="${escapeHtml(description)}" />
+  <meta property="og:image" content="${escapeHtml(CONFIG.media.coverImage)}" />
 
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -161,7 +225,7 @@ function renderInvitationHTML(guestName, currentUrl) {
       inset: 0;
       z-index: 999;
       background: linear-gradient(to bottom, rgba(25, 28, 22, 0.55), rgba(25, 28, 22, 0.85)),
-                  url('${CONFIG.media.coverImage}') center/cover no-repeat;
+                  url('${escapeHtml(CONFIG.media.coverImage)}') center/cover no-repeat;
       color: #FFF;
       display: flex;
       flex-direction: column;
@@ -183,7 +247,7 @@ function renderInvitationHTML(guestName, currentUrl) {
       border: 1px solid rgba(255, 255, 255, 0.25);
       padding: 1.25rem 2rem;
       border-radius: 16px;
-      max-width: 380px;
+      max-width: 390px;
       width: 100%;
     }
     .btn-open {
@@ -399,8 +463,9 @@ function renderInvitationHTML(guestName, currentUrl) {
       cursor: pointer;
     }
     .btn-primary:hover { background: var(--sage-dark); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
 
-    .wish-list { margin-top: 1.5rem; display: flex; flex-direction: column; gap: 0.85rem; }
+    .wish-list { margin-top: 1.5rem; display: flex; flex-direction: column; gap: 0.85rem; max-height: 420px; overflow-y: auto; }
     .wish-item {
       background: var(--bg);
       border: 1px solid var(--border);
@@ -418,24 +483,55 @@ function renderInvitationHTML(guestName, currentUrl) {
       margin-left: 0.4rem;
     }
 
-    /* Audio Floating Button */
-    .music-btn {
+    /* Floating Music Player Pill */
+    .music-pill {
       position: fixed;
       bottom: 1.25rem;
       right: 1.25rem;
       z-index: 90;
-      width: 44px;
-      height: 44px;
-      border-radius: 50%;
-      background: var(--sage-dark);
+      background: rgba(67, 80, 57, 0.92);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
       color: #FFF;
-      border: 2px solid #FFF;
-      box-shadow: 0 6px 18px rgba(0,0,0,0.2);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+      padding: 0.45rem 0.95rem 0.45rem 0.5rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.22);
       cursor: pointer;
       display: flex;
       align-items: center;
+      gap: 0.6rem;
+      max-width: 245px;
+    }
+    .music-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--gold);
+      display: flex;
+      align-items: center;
       justify-content: center;
-      font-size: 1.1rem;
+      flex-shrink: 0;
+      font-size: 0.95rem;
+    }
+    .music-meta {
+      overflow: hidden;
+      text-align: left;
+      line-height: 1.2;
+    }
+    .music-title {
+      font-size: 0.75rem;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .music-artist {
+      font-size: 0.65rem;
+      opacity: 0.8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .spin { animation: spin 6s linear infinite; }
     @keyframes spin { 100% { transform: rotate(360deg); } }
@@ -443,7 +539,7 @@ function renderInvitationHTML(guestName, currentUrl) {
     /* Toast */
     #toast {
       position: fixed;
-      bottom: 2rem;
+      bottom: 5rem;
       left: 50%;
       transform: translateX(-50%) translateY(20px);
       background: #222;
@@ -460,7 +556,7 @@ function renderInvitationHTML(guestName, currentUrl) {
 
     footer {
       text-align: center;
-      padding: 3rem 1.25rem 4.5rem;
+      padding: 3rem 1.25rem 5.5rem;
       background: var(--sage-light);
       color: var(--sage-dark);
     }
@@ -473,35 +569,41 @@ function renderInvitationHTML(guestName, currentUrl) {
     <div>
       <p style="letter-spacing: 0.25em; font-size: 0.75rem; text-transform: uppercase; opacity: 0.85;">The Wedding of</p>
       <h1 style="font-size: clamp(2.8rem, 8vw, 4.2rem); font-weight: 600; margin-top: 0.35rem;">
-        ${CONFIG.groom.nickname} &amp; ${CONFIG.bride.nickname}
+        ${escapeHtml(CONFIG.groom.nickname)} &amp; ${escapeHtml(CONFIG.bride.nickname)}
       </h1>
-      <p style="font-size: 0.95rem; opacity: 0.9;">${CONFIG.event.displayDate}</p>
+      <p style="font-size: 0.95rem; opacity: 0.9;">${escapeHtml(CONFIG.event.displayDate)}</p>
     </div>
 
     <div class="guest-box">
       <p style="font-size: 0.8rem; opacity: 0.85;">Kepada Yth. Bapak/Ibu/Saudara/i:</p>
       <h2 style="font-size: 1.65rem; margin: 0.35rem 0; font-weight: 600;">${guestName}</h2>
       <p style="font-size: 0.75rem; opacity: 0.75;">Mohon maaf apabila ada kesalahan penulisan nama/gelar</p>
-      <button class="btn-open" onclick="openInvitation()">
-        <span>✉</span> Buka Undangan
+      <button type="button" class="btn-open" onclick="openInvitation()">
+        <span>&#9993;</span> Buka Undangan
       </button>
     </div>
   </div>
 
-  <!-- AUDIO BACKSOUND -->
+  <!-- AUDIO BACKSOUND: NADIF BASALAMAH - KOTA INI TAK SAMA TANPAMU -->
   <audio id="bgMusic" loop preload="none">
-    <source src="${CONFIG.media.audioUrl}" type="audio/mpeg">
+    <source src="${escapeHtml(CONFIG.media.audioUrl)}" type="audio/mpeg">
   </audio>
-  <button id="musicToggle" class="music-btn" onclick="toggleMusic()" title="Putar/Jeda Musik">🎵</button>
+  <button type="button" id="musicToggle" class="music-pill" onclick="toggleMusic()" title="Putar / Jeda Lagu">
+    <div id="musicDisc" class="music-icon">&#9835;</div>
+    <div class="music-meta">
+      <div class="music-title">${escapeHtml(CONFIG.media.audioTitle)}</div>
+      <div class="music-artist">${escapeHtml(CONFIG.media.audioArtist)}</div>
+    </div>
+  </button>
 
   <!-- HERO -->
   <header class="hero">
     <span class="section-tag">Save The Date</span>
     <h1 class="section-title" style="font-size: clamp(2.6rem, 7vw, 3.8rem);">
-      ${CONFIG.groom.nickname} &amp; ${CONFIG.bride.nickname}
+      ${escapeHtml(CONFIG.groom.nickname)} &amp; ${escapeHtml(CONFIG.bride.nickname)}
     </h1>
     <div class="hero-frame">
-      <img src="${CONFIG.media.coverImage}" alt="Foto Mempelai" />
+      <img src="${escapeHtml(CONFIG.media.coverImage)}" alt="Foto Mempelai" />
     </div>
     <p style="max-width: 480px; color: var(--muted); font-size: 0.95rem;">
       “Dan di antara tanda-tanda kekuasaan-Nya ialah Dia menciptakan untukmu isteri-isteri dari jenismu sendiri, supaya kamu cenderung dan merasa tenteram kepadanya.”
@@ -528,14 +630,14 @@ function renderInvitationHTML(guestName, currentUrl) {
 
       <div class="couple-grid">
         <div class="couple-card">
-          <img src="${CONFIG.media.groomPhoto}" alt="${CONFIG.groom.nickname}" class="couple-avatar" />
-          <h3 style="font-size: 1.75rem; color: var(--sage-dark);">${CONFIG.groom.fullName}</h3>
-          <p style="font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem;">${CONFIG.groom.parents}</p>
+          <img src="${escapeHtml(CONFIG.media.groomPhoto)}" alt="${escapeHtml(CONFIG.groom.nickname)}" class="couple-avatar" />
+          <h3 style="font-size: 1.75rem; color: var(--sage-dark);">${escapeHtml(CONFIG.groom.fullName)}</h3>
+          <p style="font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem;">${escapeHtml(CONFIG.groom.parents)}</p>
         </div>
         <div class="couple-card">
-          <img src="${CONFIG.media.bridePhoto}" alt="${CONFIG.bride.nickname}" class="couple-avatar" />
-          <h3 style="font-size: 1.75rem; color: var(--sage-dark);">${CONFIG.bride.fullName}</h3>
-          <p style="font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem;">${CONFIG.bride.parents}</p>
+          <img src="${escapeHtml(CONFIG.media.bridePhoto)}" alt="${escapeHtml(CONFIG.bride.nickname)}" class="couple-avatar" />
+          <h3 style="font-size: 1.75rem; color: var(--sage-dark);">${escapeHtml(CONFIG.bride.fullName)}</h3>
+          <p style="font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem;">${escapeHtml(CONFIG.bride.parents)}</p>
         </div>
       </div>
     </div>
@@ -549,21 +651,21 @@ function renderInvitationHTML(guestName, currentUrl) {
 
       <div class="event-card" style="background: var(--bg);">
         <h3 style="font-size: 1.8rem; color: var(--sage-dark);">Akad Nikah</h3>
-        <p style="font-weight: 600; margin-top: 0.5rem;">${CONFIG.event.displayDate}</p>
-        <p style="color: var(--sage); font-weight: 500;">Pukul ${CONFIG.event.akadTime}</p>
-        <p style="margin-top: 0.75rem; font-weight: 600;">${CONFIG.event.venueName}</p>
-        <p style="font-size: 0.88rem; color: var(--muted);">${CONFIG.event.venueAddress}</p>
+        <p style="font-weight: 600; margin-top: 0.5rem;">${escapeHtml(CONFIG.event.displayDate)}</p>
+        <p style="color: var(--sage); font-weight: 500;">Pukul ${escapeHtml(CONFIG.event.akadTime)}</p>
+        <p style="margin-top: 0.75rem; font-weight: 600;">${escapeHtml(CONFIG.event.venueName)}</p>
+        <p style="font-size: 0.88rem; color: var(--muted);">${escapeHtml(CONFIG.event.venueAddress)}</p>
       </div>
 
       <div class="event-card" style="background: var(--bg);">
         <h3 style="font-size: 1.8rem; color: var(--sage-dark);">Resepsi Pernikahan</h3>
-        <p style="font-weight: 600; margin-top: 0.5rem;">${CONFIG.event.displayDate}</p>
-        <p style="color: var(--sage); font-weight: 500;">Pukul ${CONFIG.event.resepsiTime}</p>
-        <p style="margin-top: 0.75rem; font-weight: 600;">${CONFIG.event.venueName}</p>
-        <p style="font-size: 0.88rem; color: var(--muted);">${CONFIG.event.venueAddress}</p>
+        <p style="font-weight: 600; margin-top: 0.5rem;">${escapeHtml(CONFIG.event.displayDate)}</p>
+        <p style="color: var(--sage); font-weight: 500;">Pukul ${escapeHtml(CONFIG.event.resepsiTime)}</p>
+        <p style="margin-top: 0.75rem; font-weight: 600;">${escapeHtml(CONFIG.event.venueName)}</p>
+        <p style="font-size: 0.88rem; color: var(--muted);">${escapeHtml(CONFIG.event.venueAddress)}</p>
         <div style="display: flex; gap: 0.65rem; justify-content: center; flex-wrap: wrap; margin-top: 0.5rem;">
-          <a href="${CONFIG.event.mapsUrl}" target="_blank" rel="noopener" class="btn-outline">📍 Buka Google Maps</a>
-          <a href="${CONFIG.event.calendarUrl}" target="_blank" rel="noopener" class="btn-outline">📅 Simpan Kalender</a>
+          <a href="${escapeHtml(CONFIG.event.mapsUrl)}" target="_blank" rel="noopener" class="btn-outline">Buka Google Maps</a>
+          <a href="${escapeHtml(CONFIG.event.calendarUrl)}" target="_blank" rel="noopener" class="btn-outline">Simpan Kalender</a>
         </div>
       </div>
     </div>
@@ -575,7 +677,7 @@ function renderInvitationHTML(guestName, currentUrl) {
       <span class="section-tag">Momen Bahagia</span>
       <h2 class="section-title">Galeri Foto</h2>
       <div class="gallery-grid">
-        ${CONFIG.media.gallery.map(src => `<img src="${src}" alt="Prewedding" loading="lazy" />`).join("")}
+        ${galleryHtml}
       </div>
     </div>
   </section>
@@ -590,17 +692,7 @@ function renderInvitationHTML(guestName, currentUrl) {
           Doa restu Anda merupakan karunia yang sangat berarti bagi kami. Namun jika memberi adalah ungkapan tanda kasih, Anda dapat mengirimkannya melalui:
         </p>
       </div>
-
-      ${CONFIG.gifts.map(g => `
-        <div class="gift-card">
-          <div>
-            <p style="font-size: 0.8rem; opacity: 0.85;">${g.bank}</p>
-            <p style="font-size: 1.35rem; font-weight: 700; letter-spacing: 0.05em; margin: 0.15rem 0;">${g.accountNumber}</p>
-            <p style="font-size: 0.85rem; opacity: 0.9;">a.n. ${g.accountName}</p>
-          </div>
-          <button class="btn-copy" onclick="copyText('${g.accountNumber}')">Salin No. Rek</button>
-        </div>
-      `).join("")}
+      ${giftsHtml}
     </div>
   </section>
 
@@ -616,7 +708,7 @@ function renderInvitationHTML(guestName, currentUrl) {
         <form id="wishForm" onsubmit="submitWish(event)">
           <div class="form-group">
             <label for="senderName">Nama Lengkap</label>
-            <input type="text" id="senderName" class="form-control" value="${guestName === "Tamu Undangan" ? "" : guestName}" placeholder="Masukkan nama Anda" required />
+            <input type="text" id="senderName" class="form-control" value="${inputDefaultValue}" placeholder="Masukkan nama Anda" required />
           </div>
           <div class="form-group">
             <label for="attendance">Konfirmasi Kehadiran</label>
@@ -629,7 +721,7 @@ function renderInvitationHTML(guestName, currentUrl) {
             <label for="message">Ucapan &amp; Doa Restu</label>
             <textarea id="message" rows="3" class="form-control" placeholder="Tuliskan doa terbaik untuk kedua mempelai..." required></textarea>
           </div>
-          <button type="submit" class="btn-primary">Kirim Ucapan</button>
+          <button type="submit" id="submitBtn" class="btn-primary">Kirim Ucapan</button>
         </form>
 
         <div class="wish-list" id="wishList"></div>
@@ -639,42 +731,48 @@ function renderInvitationHTML(guestName, currentUrl) {
 
   <footer>
     <p style="font-size: 0.9rem;">Merupakan suatu kehormatan dan kebahagiaan bagi kami apabila Bapak/Ibu/Saudara/i berkenan hadir untuk memberikan doa restu.</p>
-    <h2 style="font-size: 2.2rem; margin: 0.75rem 0;">${CONFIG.groom.nickname} &amp; ${CONFIG.bride.nickname}</h2>
+    <h2 style="font-size: 2.2rem; margin: 0.75rem 0;">${escapeHtml(CONFIG.groom.nickname)} &amp; ${escapeHtml(CONFIG.bride.nickname)}</h2>
     <p style="font-size: 0.8rem; opacity: 0.8;">Wassalamu’alaikum Wr. Wb.</p>
   </footer>
 
   <div id="toast">Tersalin!</div>
 
   <script>
-    const bgMusic = document.getElementById('bgMusic');
-    const musicToggle = document.getElementById('musicToggle');
-    let isPlaying = false;
+    var bgMusic = document.getElementById('bgMusic');
+    var musicDisc = document.getElementById('musicDisc');
+    var isPlaying = false;
 
     function openInvitation() {
       document.getElementById('cover').classList.add('opened');
       document.body.classList.remove('locked');
-      bgMusic.play().then(() => {
+      bgMusic.play().then(function () {
         isPlaying = true;
-        musicToggle.classList.add('spin');
-      }).catch(() => {});
+        musicDisc.classList.add('spin');
+      }).catch(function () {
+        isPlaying = false;
+      });
     }
 
     function toggleMusic() {
       if (isPlaying) {
         bgMusic.pause();
-        musicToggle.classList.remove('spin');
+        musicDisc.classList.remove('spin');
+        isPlaying = false;
       } else {
-        bgMusic.play();
-        musicToggle.classList.add('spin');
+        bgMusic.play().then(function () {
+          musicDisc.classList.add('spin');
+          isPlaying = true;
+        }).catch(function () {
+          showToast('File audio MP3 belum diatur atau gagal diputar.');
+        });
       }
-      isPlaying = !isPlaying;
     }
 
     // Countdown Timer
-    const targetDate = new Date("${CONFIG.event.dateISO}").getTime();
-    setInterval(() => {
-      const now = new Date().getTime();
-      const diff = Math.max(0, targetDate - now);
+    var targetDate = new Date("${escapeHtml(CONFIG.event.dateISO)}").getTime();
+    setInterval(function () {
+      var now = new Date().getTime();
+      var diff = Math.max(0, targetDate - now);
       document.getElementById('days').innerText = String(Math.floor(diff / (1000 * 60 * 60 * 24))).padStart(2, '0');
       document.getElementById('hours').innerText = String(Math.floor((diff / (1000 * 60 * 60)) % 24)).padStart(2, '0');
       document.getElementById('minutes').innerText = String(Math.floor((diff / 1000 / 60) % 60)).padStart(2, '0');
@@ -684,48 +782,85 @@ function renderInvitationHTML(guestName, currentUrl) {
     // Copy Rekening
     function copyText(text) {
       navigator.clipboard.writeText(text);
-      showToast("Nomor rekening berhasil disalin!");
+      showToast('Nomor rekening berhasil disalin!');
     }
 
     function showToast(msg) {
-      const toast = document.getElementById('toast');
+      var toast = document.getElementById('toast');
       toast.innerText = msg;
       toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2500);
+      setTimeout(function () {
+        toast.classList.remove('show');
+      }, 2500);
     }
 
-    // Ucapan & RSVP (LocalStorage)
-    const defaultWishes = [
-      { name: "Budi Santoso", status: "Hadir", msg: "Selamat menempuh hidup baru Raka & Nadia! Semoga menjadi keluarga sakinah, mawaddah, warahmah." },
-      { name: "Siti Nurhaliza", status: "Hadir", msg: "Barakallah! Lancar sampai hari H ya cantik." }
-    ];
-
-    function renderWishes() {
-      const saved = JSON.parse(localStorage.getItem('wedding_wishes') || 'null') || defaultWishes;
-      const list = document.getElementById('wishList');
-      list.innerHTML = saved.map(w => \`
-        <div class="wish-item">
-          <div style="font-weight: 600; font-size: 0.9rem;">
-            \${w.name} <span class="badge">\${w.status}</span>
-          </div>
-          <p style="font-size: 0.86rem; color: var(--muted); margin-top: 0.3rem;">\${w.msg}</p>
-        </div>
-      \`).join('');
+    function safeText(str) {
+      var div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
     }
 
-    function submitWish(e) {
+    // Ambil ucapan dari Cloudflare D1
+    async function renderWishes() {
+      var list = document.getElementById('wishList');
+      list.innerHTML = '<p style="text-align:center; color:var(--muted); font-size:0.85rem;">Memuat ucapan...</p>';
+      try {
+        var res = await fetch('/api/wishes');
+        var data = await res.json();
+
+        if (!Array.isArray(data) || data.length === 0) {
+          list.innerHTML = '<p style="text-align:center; color:var(--muted); font-size:0.85rem;">Belum ada ucapan. Jadilah yang pertama mengirim doa!</p>';
+          return;
+        }
+
+        list.innerHTML = data.map(function (w) {
+          return (
+            '<div class="wish-item">' +
+              '<div style="font-weight: 600; font-size: 0.9rem;">' +
+                safeText(w.name) + ' <span class="badge">' + safeText(w.status) + '</span>' +
+              '</div>' +
+              '<p style="font-size: 0.86rem; color: var(--muted); margin-top: 0.3rem;">' + safeText(w.message) + '</p>' +
+            '</div>'
+          );
+        }).join('');
+      } catch (err) {
+        list.innerHTML = '<p style="text-align:center; color:var(--muted); font-size:0.85rem;">Ucapan belum tersedia.</p>';
+      }
+    }
+
+    // Kirim ucapan ke Cloudflare D1
+    async function submitWish(e) {
       e.preventDefault();
-      const name = document.getElementById('senderName').value.trim();
-      const status = document.getElementById('attendance').value;
-      const msg = document.getElementById('message').value.trim();
+      var btn = document.getElementById('submitBtn');
+      var name = document.getElementById('senderName').value.trim();
+      var status = document.getElementById('attendance').value;
+      var msg = document.getElementById('message').value.trim();
       if (!name || !msg) return;
 
-      const saved = JSON.parse(localStorage.getItem('wedding_wishes') || 'null') || defaultWishes;
-      saved.unshift({ name, status, msg });
-      localStorage.setItem('wedding_wishes', JSON.stringify(saved));
-      document.getElementById('message').value = '';
-      renderWishes();
-      showToast("Terima kasih atas ucapan dan konfirmasinya!");
+      btn.disabled = true;
+      btn.innerText = 'Mengirim...';
+
+      try {
+        var res = await fetch('/api/wishes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name, status: status, msg: msg })
+        });
+
+        if (res.ok) {
+          document.getElementById('message').value = '';
+          await renderWishes();
+          showToast('Terima kasih atas ucapan dan konfirmasinya!');
+        } else {
+          var errData = await res.json().catch(function () { return {}; });
+          showToast(errData.error || 'Gagal mengirim ucapan.');
+        }
+      } catch (err) {
+        showToast('Terjadi kesalahan jaringan.');
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'Kirim Ucapan';
+      }
     }
 
     renderWishes();
@@ -734,54 +869,68 @@ function renderInvitationHTML(guestName, currentUrl) {
 </html>`;
 }
 
-// Halaman Generator Link Undangan Otomatis (/generator)
 function renderGeneratorHTML(origin) {
+  const coupleLabel = escapeHtml(CONFIG.groom.nickname + " & " + CONFIG.bride.nickname);
+
   return `<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Generator Link Undangan - ${CONFIG.groom.nickname} & ${CONFIG.bride.nickname}</title>
+  <title>Generator Link Undangan - ${coupleLabel}</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #FAF8F5; color: #2C2C2C; padding: 2rem 1rem; }
-    .card { max-width: 540px; margin: 0 auto; background: #FFF; padding: 2rem; border-radius: 16px; border: 1px solid #E6E1D8; }
-    input, textarea { width: 100%; padding: 0.75rem; border: 1px solid #CCC; border-radius: 10px; margin: 0.5rem 0 1rem; font-size: 0.95rem; box-sizing: border-box; }
-    button { background: #5F6F52; color: #FFF; border: none; padding: 0.75rem 1.25rem; border-radius: 10px; cursor: pointer; font-weight: 600; margin-right: 0.5rem; }
-    .result { background: #F2F4EF; padding: 1rem; border-radius: 10px; word-break: break-all; margin-top: 1rem; font-size: 0.9rem; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #FAF8F5; color: #2C2C2C; padding: 2rem 1rem; margin: 0; }
+    .card { max-width: 540px; margin: 0 auto; background: #FFF; padding: 2rem; border-radius: 16px; border: 1px solid #E6E1D8; box-shadow: 0 8px 24px rgba(0,0,0,0.04); }
+    h2 { margin-top: 0; color: #435039; }
+    input { width: 100%; padding: 0.8rem 1rem; border: 1px solid #CCC; border-radius: 10px; margin: 0.5rem 0 1rem; font-size: 0.95rem; box-sizing: border-box; }
+    .btn-row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 1rem; }
+    button { background: #5F6F52; color: #FFF; border: none; padding: 0.75rem 1.25rem; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+    button.wa { background: #25D366; }
+    .result { background: #F2F4EF; padding: 1rem; border-radius: 10px; word-break: break-all; font-size: 0.9rem; border: 1px solid #DCE2D5; }
   </style>
 </head>
 <body>
   <div class="card">
     <h2>Generator Link Tamu Undangan</h2>
-    <p style="color:#666; font-size:0.9rem;">Ketik nama tamu untuk membuat slug URL dan teks pengantar WhatsApp otomatis.</p>
-    <label>Nama Tamu Undangan</label>
+    <p style="color:#666; font-size:0.9rem; line-height:1.5;">Ketik nama tamu untuk membuat slug URL dan teks pengantar WhatsApp otomatis.</p>
+    <label for="guestInput" style="font-size:0.85rem; font-weight:600;">Nama Tamu Undangan</label>
     <input type="text" id="guestInput" placeholder="Contoh: Budi Santoso & Keluarga" oninput="generate()" />
-    <div class="result" id="linkOutput">${origin}/tamu-undangan</div>
-    <div style="margin-top: 1rem;">
-      <button onclick="copyLink()">Salin Link</button>
-      <button style="background:#25D366;" onclick="shareWA()">Kirim ke WhatsApp</button>
+    <div class="result" id="linkOutput">${escapeHtml(origin)}/tamu-undangan</div>
+    <div class="btn-row">
+      <button type="button" onclick="copyLink()">Salin Link</button>
+      <button type="button" class="wa" onclick="shareWA()">Kirim ke WhatsApp</button>
     </div>
   </div>
+
   <script>
-    const origin = "${origin}";
+    var originUrl = "${escapeHtml(origin)}";
+    var coupleName = "${coupleLabel}";
+
     function toSlug(str) {
       return str.trim().toLowerCase()
         .replace(/[^a-z0-9\\s.-]/g, '')
         .replace(/\\s+/g, '-');
     }
+
     function generate() {
-      const val = document.getElementById('guestInput').value;
-      const slug = toSlug(val) || 'tamu-undangan';
-      document.getElementById('linkOutput').innerText = origin + '/' + slug;
+      var val = document.getElementById('guestInput').value;
+      var slug = toSlug(val) || 'tamu-undangan';
+      document.getElementById('linkOutput').innerText = originUrl + '/' + slug;
     }
+
     function copyLink() {
-      navigator.clipboard.writeText(document.getElementById('linkOutput').innerText);
-      alert('Link undangan disalin!');
+      var link = document.getElementById('linkOutput').innerText;
+      navigator.clipboard.writeText(link);
+      alert('Link undangan berhasil disalin!');
     }
+
     function shareWA() {
-      const name = document.getElementById('guestInput').value.trim() || 'Bapak/Ibu/Saudara/i';
-      const link = document.getElementById('linkOutput').innerText;
-      const text = \`Kepada Yth. *\${name}*\\n\\nTanpa mengurangi rasa hormat, perkenankan kami mengundang Anda untuk hadir pada acara pernikahan kami *${CONFIG.groom.nickname} & ${CONFIG.bride.nickname}*.\\n\\nInfo lengkap & lokasi acara:\\n\${link}\\n\\nMerupakan suatu kehormatan bagi kami apabila Anda berkenan hadir. Terima kasih.\`;
+      var name = document.getElementById('guestInput').value.trim() || 'Bapak/Ibu/Saudara/i';
+      var link = document.getElementById('linkOutput').innerText;
+      var text = 'Kepada Yth. *' + name + '*\\n\\n' +
+        'Tanpa mengurangi rasa hormat, perkenankan kami mengundang Anda untuk hadir pada acara pernikahan kami *' + coupleName + '*.\\n\\n' +
+        'Info lengkap & lokasi acara:\\n' + link + '\\n\\n' +
+        'Merupakan suatu kehormatan bagi kami apabila Anda berkenan hadir. Terima kasih.';
       window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
     }
   </script>
